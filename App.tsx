@@ -1,20 +1,23 @@
-// App.tsx
 import { StatusBar } from 'expo-status-bar';
 import React, { useState, useEffect } from 'react';
-import { StyleSheet, View, Platform, Alert } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { StyleSheet, View, Platform, ActivityIndicator } from 'react-native';
 
+// Import Screen Auth & Utama
 import LoginScreen from './auth/LoginScreen';
 import RegisterScreen from './auth/RegisterScreen';
 import ProfileSetupScreen from './auth/ProfileSetupScreen';
 import HomeScreen from './auth/HomeScreen';
 
-const USERS_KEY = '@kasirapp_users';
+// Import Firebase Config & Library Firebase
+import { auth, db } from './config/firebaseConfig';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { ref, get, update } from 'firebase/database';
 
 type UserData = {
+  uid: string;
   name: string;
   email: string;
-  password: string;
+  role: string;
   namaToko?: string;
   alamat?: string;
   telepon?: string;
@@ -23,145 +26,130 @@ type UserData = {
 
 export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [currentUserEmail, setCurrentUserEmail] = useState<string | null>(null);
   const [showRegister, setShowRegister] = useState(false);
-  const [users, setUsers] = useState<Record<string, UserData>>({});
+  const [currentUser, setCurrentUser] = useState<UserData | null>(null);
+  const [initializing, setInitializing] = useState(true);
 
-  useEffect(() => {
-    const loadUsers = async () => {
+ // 1. Cek Sesi Login Firebase secara Otomatis saat aplikasi dibuka
+useEffect(() => {
+  const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    if (user) {
       try {
-        const jsonValue = await AsyncStorage.getItem(USERS_KEY);
-        if (jsonValue) {
-          const parsed = JSON.parse(jsonValue);
-          console.log('Data dimuat dari AsyncStorage:', parsed);
-          setUsers(parsed);
+        const userRef = ref(db, 'users/' + user.uid);
+        const snapshot = await get(userRef);
+        
+        if (snapshot.exists()) {
+          // AMBIL DATA DARI DATABASE DAN PASTIKAN SEMUA FIELD TERMASUK isProfileComplete TERBACA
+          const userData = snapshot.val();
+          setCurrentUser({
+            ...userData,
+            uid: user.uid,
+          });
+        } else {
+          // Fallback jika data di database belum ada
+          setCurrentUser({
+            uid: user.uid,
+            name: 'Owner',
+            email: user.email || '',
+            role: 'owner',
+            isProfileComplete: false
+          });
         }
-      } catch (e) {
-        console.error('Gagal memuat data:', e);
+        setIsLoggedIn(true);
+      } catch (error) {
+        console.error("Gagal mengambil data user:", error);
+        setIsLoggedIn(false);
       }
-    };
-    loadUsers();
-  }, []);
+    } else {
+      setIsLoggedIn(false);
+      setCurrentUser(null);
+    }
+    setInitializing(false);
+  });
 
-  const saveUsers = async (newUsers: typeof users) => {
+  return unsubscribe;
+}, []);
+
+  const handleLoginSuccess = (userData: any) => {
+    setCurrentUser(userData);
+    setIsLoggedIn(true);
+  };
+
+  const handleProfileComplete = async (updates: Partial<UserData>) => {
+    if (!currentUser) return;
+
     try {
-      await AsyncStorage.setItem(USERS_KEY, JSON.stringify(newUsers));
-      console.log('Data disimpan ke AsyncStorage');
-    } catch (e) {
-      console.error('Gagal menyimpan:', e);
+      const userRef = ref(db, 'users/' + currentUser.uid);
+      const updatedData = { ...updates, isProfileComplete: true };
+      await update(userRef, updatedData);
+
+      setCurrentUser((prev: any) => ({
+        ...prev,
+        ...updatedData
+      }));
+    } catch (error) {
+      console.error("Gagal mengupdate profil:", error);
     }
   };
 
-  const handleRegister = (name: string, email: string, password: string) => {
-    const trimmedEmail = email.trim().toLowerCase();
-    if (users[trimmedEmail]) {
-      Alert.alert('Gagal', 'Email sudah terdaftar');
-      return false;
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      setIsLoggedIn(false);
+      setCurrentUser(null);
+      setShowRegister(false);
+    } catch (error) {
+      console.error("Gagal logout:", error);
     }
+  };
 
-    const newUser: UserData = {
-      name: name.trim(),
-      email: trimmedEmail,
-      password,
-      isProfileComplete: false,
-    };
-
-    const updatedUsers = { ...users, [trimmedEmail]: newUser };
-    setUsers(updatedUsers);
-    saveUsers(updatedUsers);
-
-    setCurrentUserEmail(trimmedEmail);
-    setIsLoggedIn(true);
-
-    Alert.alert(
-      'Pendaftaran Berhasil',
-      'Akun berhasil dibuat! Silakan lengkapi profil toko Anda.',
-      [{ text: 'OK' }]
+  if (initializing) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#6366f1" />
+      </View>
     );
+  }
 
-    return true;
-  };
-
-  const handleLogin = (email: string, password: string) => {
-    const trimmedEmail = email.trim().toLowerCase();
-
-    if (!users[trimmedEmail]) {
-      Alert.alert('Gagal', 'Akun tidak ditemukan. Silakan daftar terlebih dahulu.');
-      return false;
-    }
-
-    if (users[trimmedEmail].password !== password) {
-      Alert.alert('Gagal', 'Password salah');
-      return false;
-    }
-
-    setCurrentUserEmail(trimmedEmail);
-    setIsLoggedIn(true);
-
-    Alert.alert(
-      'Login Berhasil',
-      `Selamat datang kembali, ${users[trimmedEmail].name}!`,
-      [{ text: 'OK' }]
-    );
-
-    return true;
-  };
-
-  const handleProfileComplete = (updates: Partial<UserData>) => {
-    if (!currentUserEmail) return;
-
-    const updatedUser = {
-      ...users[currentUserEmail],
-      ...updates,
-      isProfileComplete: true,
-    };
-
-    const updatedUsers = { ...users, [currentUserEmail]: updatedUser };
-    setUsers(updatedUsers);
-    saveUsers(updatedUsers);
-
-    Alert.alert('Sukses', 'Profil toko telah dilengkapi. Selamat datang di beranda!');
-  };
-
-  const currentUser = currentUserEmail ? users[currentUserEmail] : null;
-
+  // A. Jika BELUM Login
   if (!isLoggedIn) {
     return (
       <View style={styles.container}>
         {showRegister ? (
-          <RegisterScreen onRegister={handleRegister} onBackToLogin={() => setShowRegister(false)} />
+          <RegisterScreen onBackToLogin={() => setShowRegister(false)} />
         ) : (
-          <LoginScreen onLogin={handleLogin} switchToRegister={() => setShowRegister(true)} />
+          <LoginScreen 
+            onLoginSuccess={handleLoginSuccess} 
+            onNavigateToRegister={() => setShowRegister(true)} 
+          />
         )}
         {Platform.OS !== 'web' && <StatusBar style="dark" />}
       </View>
     );
   }
 
-  if (currentUser && !currentUser.isProfileComplete) {
-    return (
+  // B. Navigasi Berdasarkan Kelengkapan Profil
+  // Memastikan pengecekan isProfileComplete dilakukan setelah data currentUser dimuat sepenuhnya
+  if (currentUser) {
+    return currentUser.isProfileComplete === true ? (
+      <HomeScreen user={currentUser} onLogout={handleLogout} />
+    ) : (
       <ProfileSetupScreen
         user={currentUser}
         onComplete={handleProfileComplete}
-        onLogout={() => {
-          setIsLoggedIn(false);
-          setCurrentUserEmail(null);
-        }}
+        onLogout={handleLogout}
       />
     );
   }
 
-  return currentUser ? (
-    <HomeScreen
-      user={currentUser}
-      onLogout={() => {
-        setIsLoggedIn(false);
-        setCurrentUserEmail(null);
-      }}
-    />
-  ) : null;
+  return (
+    <View style={styles.loadingContainer}>
+      <ActivityIndicator size="large" color="#6366f1" />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8f9fc' },
-}); 
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f8f9fc' }
+});

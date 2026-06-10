@@ -19,7 +19,7 @@ type User = {
 
 type Props = {
   user: User;
-  onComplete: (updates: { namaToko?: string; alamat?: string; telepon?: string }) => void;
+  onComplete: (updates: { namaToko?: string; alamat?: string; telepon?: string; isProfileComplete: boolean }) => void;
   onLogout: () => void;
 };
 
@@ -43,10 +43,12 @@ export default function ProfileSetupScreen({ user, onComplete, onLogout }: Props
       return;
     }
 
+    // MEMPERBAIKI: Menambahkan isProfileComplete: true agar App.js tahu profil sudah lengkap
     onComplete({
       namaToko: namaToko.trim(),
       alamat: alamat.trim() || undefined,
       telepon: telepon.trim() || undefined,
+      isProfileComplete: true, 
     });
   };
 
